@@ -171,19 +171,86 @@ class InstallationTests(unittest.TestCase):
         root = Mock()
         browser = Mock()
         with patch.object(app.tk, "Tk", return_value=root), \
+             patch.object(app, "StartupManager") as startup_manager, \
              patch.object(app, "read_windows_volume"), \
              patch.object(app.pychromecast, "discover_chromecasts", return_value=([], browser)):
             app.check_installation()
+        startup_manager.assert_called_once()
         browser.stop_discovery.assert_called_once()
         root.destroy.assert_called_once()
 
     def test_diagnostics_destroy_window_on_audio_failure(self):
         root = Mock()
         with patch.object(app.tk, "Tk", return_value=root), \
+             patch.object(app, "StartupManager"), \
              patch.object(app, "read_windows_volume", side_effect=OSError("audio unavailable")):
             with self.assertRaises(OSError):
                 app.check_installation()
         root.destroy.assert_called_once()
+
+
+class StartupTests(unittest.TestCase):
+    def test_gui_restores_previous_state_when_change_fails(self):
+        window = app.App.__new__(app.App)
+        window.root = Mock()
+        window.startup = Mock()
+        window.startup.get.return_value = False
+        window.startup_enabled = True
+        window.startup_manager = Mock()
+        window.startup_manager.set_enabled.side_effect = PermissionError("denied")
+        with patch.object(app.messagebox, "showerror") as showerror:
+            window.change_startup()
+        window.startup.set.assert_called_once_with(True)
+        self.assertIn("denied", showerror.call_args.args[1])
+
+    def test_source_shortcut_can_be_enabled_and_disabled(self):
+        with tempfile.TemporaryDirectory() as directory:
+            manager = app.StartupManager(directory)
+            with patch.object(manager, "approval", return_value=None):
+                self.assertFalse(manager.is_enabled())
+                manager.set_enabled(True)
+                self.assertTrue(manager.is_enabled())
+                shortcut = manager.shell.CreateShortcut(str(manager.path))
+                self.assertEqual(shortcut.Arguments, manager.arguments)
+                manager.set_enabled(False)
+                self.assertFalse(manager.is_enabled())
+
+    def test_installed_shortcut_does_not_overwrite_unrelated_link(self):
+        with tempfile.TemporaryDirectory() as directory, \
+             patch.object(app.sys, "frozen", True, create=True), \
+             patch.object(app.sys, "executable", str(Path(directory) / "app.exe")):
+            manager = app.StartupManager(directory)
+            link = manager.shell.CreateShortcut(str(manager.path))
+            link.TargetPath = str(Path(directory) / "other.exe")
+            link.Save()
+            with self.assertRaises(FileExistsError):
+                manager.set_enabled(True)
+            with self.assertRaises(FileExistsError):
+                manager.set_enabled(False)
+            self.assertTrue(manager.path.exists())
+
+    def test_reenabling_windows_disabled_shortcut_updates_approval(self):
+        with tempfile.TemporaryDirectory() as directory:
+            manager = app.StartupManager(directory)
+            disabled = bytes([3]) + bytes(11)
+            with patch.object(manager, "approval", return_value=disabled), \
+                 patch.object(app.winreg, "OpenKey") as open_key, \
+                 patch.object(app.winreg, "SetValueEx") as set_value:
+                manager.set_enabled(True)
+                self.assertFalse(manager.is_enabled())
+                set_value.assert_called_once_with(
+                    open_key.return_value.__enter__.return_value,
+                    manager.path.name, 0, app.winreg.REG_BINARY,
+                    bytes([2]) + bytes(11),
+                )
+
+    def test_approval_failure_removes_new_shortcut(self):
+        with tempfile.TemporaryDirectory() as directory:
+            manager = app.StartupManager(directory)
+            with patch.object(manager, "approval", side_effect=PermissionError("denied")):
+                with self.assertRaises(PermissionError):
+                    manager.set_enabled(True)
+            self.assertFalse(manager.path.exists())
 
 
 if __name__ == "__main__":

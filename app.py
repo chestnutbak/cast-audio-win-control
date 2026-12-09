@@ -7,10 +7,12 @@ import sys
 import threading
 import time
 import tkinter as tk
+import winreg
 from pathlib import Path
 from tkinter import messagebox, ttk
 
 import comtypes
+import comtypes.client
 import pychromecast
 import pystray
 from PIL import Image, ImageDraw
@@ -22,6 +24,73 @@ POLL_SECONDS = 0.25
 SCAN_SECONDS = 5
 RETRY_SECONDS = 30
 SETTINGS_PATH = Path(os.environ["APPDATA"]) / "ChromecastVolume" / "settings.json"
+STARTUP_APPROVAL_KEY = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\StartupFolder"
+
+
+class StartupManager:
+    def __init__(self, directory=None):
+        self.shell = comtypes.client.CreateObject("WScript.Shell", dynamic=True)
+        if getattr(sys, "frozen", False):
+            self.executable = Path(sys.executable)
+            self.arguments = "--minimized"
+            name = "Cast Audio Win Control.lnk"
+            self.working_directory = self.executable.parent
+        else:
+            self.executable = Path(sys.executable).with_name("pythonw.exe")
+            script = Path(__file__).resolve()
+            self.arguments = f'"{script}" --minimized'
+            name = "Chromecast Volume.lnk"
+            self.working_directory = script.parent
+        folder = Path(directory) if directory is not None else Path(self.shell.SpecialFolders("Startup"))
+        self.path = folder / name
+
+    def approval(self):
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, STARTUP_APPROVAL_KEY) as key:
+                data, kind = winreg.QueryValueEx(key, self.path.name)
+        except FileNotFoundError:
+            return None
+        if kind != winreg.REG_BINARY or not data or data[0] not in (2, 3):
+            raise ValueError("Windows returned an unrecognized startup approval state.")
+        return data
+
+    def is_enabled(self):
+        if not self.path.exists():
+            return False
+        shortcut = self.shell.CreateShortcut(str(self.path))
+        target = os.path.normcase(os.path.abspath(shortcut.TargetPath))
+        expected = os.path.normcase(os.path.abspath(self.executable))
+        if target != expected or shortcut.Arguments.casefold() != self.arguments.casefold():
+            raise FileExistsError(f"A different shortcut already exists at {self.path}.")
+        approval = self.approval()
+        return approval is None or approval[0] == 2
+
+    def set_enabled(self, enabled):
+        exists = self.path.exists()
+        if exists:
+            self.is_enabled()
+        if not enabled:
+            if exists:
+                self.path.unlink()
+            return
+        if not exists:
+            shortcut = self.shell.CreateShortcut(str(self.path))
+            shortcut.TargetPath = str(self.executable)
+            shortcut.Arguments = self.arguments
+            shortcut.WorkingDirectory = str(self.working_directory)
+            shortcut.Description = "Sync Windows volume to Chromecast"
+            shortcut.Save()
+        try:
+            approval = self.approval()
+            if approval is not None and approval[0] == 3:
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, STARTUP_APPROVAL_KEY, 0,
+                                    winreg.KEY_SET_VALUE) as key:
+                    winreg.SetValueEx(key, self.path.name, 0, winreg.REG_BINARY,
+                                      bytes([2]) + approval[1:])
+        except (OSError, ValueError):
+            if not exists:
+                self.path.unlink()
+            raise
 
 
 def load_target():
@@ -262,6 +331,14 @@ class App:
         ttk.Label(frame, textvariable=self.volume, wraplength=500).grid(
             row=4, column=0, columnspan=3, sticky="w", pady=(5, 0)
         )
+        self.startup = tk.BooleanVar(value=False)
+        self.startup_checkbox = ttk.Checkbutton(
+            frame, text="Start when I sign in to Windows",
+            variable=self.startup, command=self.change_startup,
+        )
+        self.startup_checkbox.grid(row=5, column=0, columnspan=3, sticky="w", pady=(12, 0))
+        self.startup_manager = None
+        self.startup_enabled = False
         self.connected = False
         self.busy = True
         self.set_controls()
@@ -269,6 +346,7 @@ class App:
             root.withdraw()
         self.tray.run_detached()
         self.worker.start()
+        self.refresh_startup()
         if not target:
             self.scan()
         self.root.after(100, self.process_events)
@@ -294,6 +372,28 @@ class App:
         self.root.deiconify()
         self.root.lift()
         self.root.focus_force()
+        self.refresh_startup()
+
+    def refresh_startup(self):
+        try:
+            if self.startup_manager is None:
+                self.startup_manager = StartupManager()
+            self.startup_enabled = self.startup_manager.is_enabled()
+            self.startup.set(self.startup_enabled)
+            self.startup_checkbox.configure(state="normal")
+        except (OSError, ValueError, comtypes.COMError) as exc:
+            self.startup_checkbox.configure(state="disabled")
+            self.root.deiconify()
+            messagebox.showerror("Startup settings", f"Could not read startup settings: {exc}", parent=self.root)
+
+    def change_startup(self):
+        try:
+            self.startup_manager.set_enabled(self.startup.get())
+            self.startup_enabled = self.startup_manager.is_enabled()
+            self.startup.set(self.startup_enabled)
+        except (OSError, ValueError, comtypes.COMError) as exc:
+            self.startup.set(self.startup_enabled)
+            messagebox.showerror("Startup settings", f"Could not change startup settings: {exc}", parent=self.root)
 
     def set_controls(self):
         available = bool(self.devices["values"])
@@ -402,6 +502,7 @@ def check_installation():
     try:
         root.update()
         tray_image("connected")
+        StartupManager()
         read_windows_volume()
         _, browser = pychromecast.discover_chromecasts(timeout=SCAN_SECONDS)
         browser.stop_discovery()

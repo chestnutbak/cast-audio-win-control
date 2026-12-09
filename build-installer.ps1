@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory = $true)]
-    [ValidatePattern('^\d{1,5}[-.]\d{1,5}[-.]\d{1,5}$')]
+    [ValidatePattern('^\d{1,5}[-.]\d{1,5}[-.]\d{1,5}([-.]\d{1,5})?$')]
     [string]$Version,
     [string]$Python,
     [string]$InnoCompiler = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
@@ -13,7 +13,9 @@ $parts = $Version -split '[-.]'
 if (@($parts | Where-Object { [int]$_ -gt 65535 }).Count -gt 0) {
     throw 'Each version component must be at most 65535.'
 }
-$fileVersion = "$([int]$parts[0]).$([int]$parts[1]).$([int]$parts[2]).0"
+$fileParts = @($parts | ForEach-Object { [int]$_ })
+if ($fileParts.Count -eq 3) { $fileParts += 0 }
+$fileVersion = $fileParts -join '.'
 if (-not (Test-Path -LiteralPath $Python)) { throw "Python not found: $Python" }
 if (-not (Test-Path -LiteralPath $InnoCompiler)) { throw "Inno Setup compiler not found: $InnoCompiler" }
 

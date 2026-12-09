@@ -31,9 +31,8 @@ discovery through the Windows firewall if prompted.
 
 To enable sign-in startup, run `install-startup.bat` once after `run.bat` has
 installed the dependencies. Startup is registered only for the current Windows
-user. To disable it, open `shell:startup` in File Explorer and delete the
-**Chromecast Volume** shortcut. The shortcut points to this folder, so reinstall
-it after moving the project.
+user. The shortcut points to this folder, so reinstall it after moving the
+project.
 
 ## Use
 
@@ -42,6 +41,10 @@ it after moving the project.
 3. Use the Windows volume slider, keyboard volume keys, or mute control.
 4. Minimize or close the window to keep it running in the notification area.
    Right-click the tray icon and choose **Exit** to stop it.
+
+Use **Start when I sign in to Windows** in the window to turn automatic
+startup on or off. This affects the current user's installed or source copy;
+if you have both, configure each copy separately.
 
 On future sign-ins the app starts hidden and reconnects to the last successfully
 connected device, retrying every 30 seconds if needed. Choosing **Disconnect**
@@ -76,7 +79,7 @@ On 64-bit Windows, install Python 3.13 and Inno Setup 6, then run:
 ```powershell
 py -3.13 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements-build.txt
-powershell -ExecutionPolicy Bypass -File .\build-installer.ps1 -Version 2026-12-09
+powershell -ExecutionPolicy Bypass -File .\build-installer.ps1 -Version 2026-12-09.1
 ```
 
 The installer is written to `installer-output`. If Inno Setup is installed
