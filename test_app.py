@@ -166,5 +166,25 @@ class ReconnectTests(unittest.TestCase):
         self.assertEqual(len(set(images)), 4)
 
 
+class InstallationTests(unittest.TestCase):
+    def test_diagnostics_close_discovery_and_window(self):
+        root = Mock()
+        browser = Mock()
+        with patch.object(app.tk, "Tk", return_value=root), \
+             patch.object(app, "read_windows_volume"), \
+             patch.object(app.pychromecast, "discover_chromecasts", return_value=([], browser)):
+            app.check_installation()
+        browser.stop_discovery.assert_called_once()
+        root.destroy.assert_called_once()
+
+    def test_diagnostics_destroy_window_on_audio_failure(self):
+        root = Mock()
+        with patch.object(app.tk, "Tk", return_value=root), \
+             patch.object(app, "read_windows_volume", side_effect=OSError("audio unavailable")):
+            with self.assertRaises(OSError):
+                app.check_installation()
+        root.destroy.assert_called_once()
+
+
 if __name__ == "__main__":
     unittest.main()

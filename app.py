@@ -396,7 +396,23 @@ class App:
         self.root.after(100, self.process_events)
 
 
+def check_installation():
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        root.update()
+        tray_image("connected")
+        read_windows_volume()
+        _, browser = pychromecast.discover_chromecasts(timeout=SCAN_SECONDS)
+        browser.stop_discovery()
+    finally:
+        root.destroy()
+
+
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--check-installation"]:
+        check_installation()
+        sys.exit(0)
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel32.CreateMutexW.argtypes = (ctypes.c_void_p, ctypes.c_bool, ctypes.c_wchar_p)
     kernel32.CreateMutexW.restype = ctypes.c_void_p
