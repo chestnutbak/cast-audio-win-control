@@ -1,0 +1,4 @@
+pychromecast==14.1.1
+pycaw==20260927
+pystray==0.19.5
+Pillow>=10,<13
